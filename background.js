@@ -1,155 +1,254 @@
-const DEFAULT_RULES = [
-  {
-    id: "default-cloud",
-    name: "Cloud",
-    color: "blue",
-    patterns: ["aws.amazon.com", "*.amazon.com", "*.azure.com"]
-  },
-  {
-    id: "default-devops",
-    name: "DevOps",
-    color: "purple",
-    patterns: ["*.github.com", "*.bitbucket.org", "*.terraform.io", "*.harness.io"]
+"use strict";
+
+const ALLOWED_COLORS = new Set([
+  "grey",
+  "blue",
+  "red",
+  "yellow",
+  "green",
+  "pink",
+  "purple",
+  "cyan",
+  "orange"
+]);
+
+const MAX_RULES = 100;
+const MAX_PATTERNS_PER_RULE = 50;
+const MAX_PATTERN_LENGTH = 256;
+
+// Cache last processed state per tab to avoid redundant work on rapid onUpdated events
+const lastProcessedState = new Map();
+
+/**
+ * Retrieves and sanitizes rules strictly from chrome.storage.local.
+ */
+async function getValidatedRules() {
+  try {
+    const localData = await chrome.storage.local.get({ rules: [] });
+    return sanitizeRules(localData.rules);
+  } catch {
+    return [];
   }
-];
-
-const EDGE_TO_API_COLOR = {
-  blue: "blue",
-  pink: "pink",
-  violet: "purple",
-  purple: "purple",
-  "royal-blue": "blue",
-  teal: "cyan",
-  "orange-yellow": "orange",
-  gray: "grey",
-  // Legacy / standard Chromium fallbacks
-  grey: "grey",
-  cyan: "cyan",
-  orange: "orange",
-  red: "red",
-  yellow: "yellow",
-  green: "green"
-};
-
-function toApiTabGroupColor(color) {
-  if (!color) return "blue";
-  const key = String(color).toLowerCase().trim();
-  return EDGE_TO_API_COLOR[key] || "blue";
 }
 
-// Initialize default rules on first install
-chrome.runtime.onInstalled.addListener(async () => {
-  const data = await chrome.storage.sync.get("rules");
-  if (!data.rules) {
-    await chrome.storage.sync.set({ rules: DEFAULT_RULES });
-  }
-});
+/**
+ * Strictly validates and bounds rule objects before compilation.
+ */
+function sanitizeRules(rules) {
+  if (!Array.isArray(rules)) return [];
 
-// Open options page on extension icon click
-chrome.action.onClicked.addListener(() => {
-  chrome.runtime.openOptionsPage();
-});
+  return rules.slice(0, MAX_RULES).reduce((acc, rule) => {
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) return acc;
 
-// Robust pattern-to-regex converter supporting wildcards and bare domains
-function patternToRegex(pattern) {
-  let clean = pattern.trim().toLowerCase().replace(/^https?:\/\//, "");
-  const escaped = clean.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+    const name = typeof rule.name === "string" ? rule.name.trim().slice(0, 64) : "";
+    if (!name) return acc;
 
-  if (!clean.includes("*")) {
-    return new RegExp(`^https?:\\/\\/([^\\/]+\\.)?${escaped}(\\/|$|\\?)`, "i");
-  }
-  return new RegExp(`^https?:\\/\\/${escaped}(\\/|$|\\?)`, "i");
+    const color = ALLOWED_COLORS.has(rule.color) ? rule.color : "grey";
+    const enabled = rule.enabled !== false;
+
+    const patterns = Array.isArray(rule.patterns)
+      ? rule.patterns
+          .filter((p) => typeof p === "string")
+          .map((p) => p.trim())
+          .filter((p) => p.length > 0 && p.length <= MAX_PATTERN_LENGTH)
+          .slice(0, MAX_PATTERNS_PER_RULE)
+      : [];
+
+    if (patterns.length > 0) {
+      acc.push({ name, color, enabled, patterns });
+    }
+    return acc;
+  }, []);
 }
 
-function findMatchingRule(url, rules) {
-  if (!url || !url.startsWith("http")) return null;
+/**
+ * Only allow standard web URLs (http/https). Blocks browser internals,
+ * file://, blob:, view-source:, devtools://, and custom enterprise schemes.
+ */
+function parseSafeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.length === 0) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Compiles a domain/wildcard pattern safely without ReDoS risk.
+ * Supports patterns like:
+ * - "github.com" (exact host or subdomain match)
+ * - "*.github.com" (subdomains of github.com)
+ * - "https://portal.corp.local/admin/*" (full URL prefix/wildcard)
+ */
+function matchesPattern(parsedUrl, pattern) {
+  const lowerPattern = pattern.toLowerCase();
+  const hostname = parsedUrl.hostname.toLowerCase();
+  const fullUrl = `${hostname}${parsedUrl.pathname}${parsedUrl.search}`.toLowerCase();
+  const href = parsedUrl.href.toLowerCase();
+
+  const target =
+    lowerPattern.startsWith("http://") || lowerPattern.startsWith("https://")
+      ? href
+      : lowerPattern.includes("/")
+      ? fullUrl
+      : hostname;
+
+  const escaped = lowerPattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+
+  let regexSource;
+  if (!lowerPattern.includes("/") && lowerPattern.startsWith("*.")) {
+    const baseDomain = escaped.slice(3);
+    regexSource = `^(?:[^./]+\\.)*${baseDomain}$`;
+  } else {
+    regexSource = `^${escaped.replace(/\*+/g, "[^\\s]*")}$`;
+  }
+
+  try {
+    const regex = new RegExp(regexSource, "i");
+    return regex.test(target);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Finds the first enabled rule matching the given URL.
+ */
+function findMatchingRule(parsedUrl, rules) {
   for (const rule of rules) {
+    if (!rule.enabled) continue;
     for (const pattern of rule.patterns) {
-      if (!pattern.trim()) continue;
-      if (patternToRegex(pattern).test(url)) return rule;
+      if (matchesPattern(parsedUrl, pattern)) {
+        return rule;
+      }
     }
   }
   return null;
 }
 
-// Check if URL is safe to group
-function isRestrictedUrl(url) {
-  if (!url) return true;
-  const restrictedPrefixes = [
-    "edge://",
-    "chrome://",
-    "about:",
-    "chrome-extension://",
-    "edge-extension://",
-    "file://"
-  ];
-  return restrictedPrefixes.some((prefix) => url.startsWith(prefix));
-}
-
-async function handleTabGrouping(tabId, overrideUrl = null) {
-  if (tabId === undefined) return;
-
-  let tab;
-  try {
-    tab = await chrome.tabs.get(tabId);
-  } catch {
-    return; // Tab may have been closed
+/**
+ * Evaluates a single tab and groups, moves, or ungroups it accordingly.
+ */
+async function evaluateTab(tab, preloadedRules = null) {
+  if (!tab || typeof tab.id !== "number" || tab.id === chrome.tabs.TAB_ID_NONE) {
+    return;
+  }
+  if (tab.pinned) {
+    return;
   }
 
-  const targetUrl = overrideUrl || tab.url || tab.pendingUrl;
-  if (isRestrictedUrl(targetUrl)) return;
+  const targetUrl = tab.pendingUrl || tab.url;
+  const parsedUrl = parseSafeHttpUrl(targetUrl);
 
-  const { rules = [] } = await chrome.storage.sync.get("rules");
-  const matchedRule = findMatchingRule(targetUrl, rules);
+  const stateKey = `${targetUrl || ""}|${tab.groupId}`;
+  if (lastProcessedState.get(tab.id) === stateKey) {
+    return;
+  }
+  lastProcessedState.set(tab.id, stateKey);
+
+  if (!parsedUrl) {
+    if (tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) {
+      try {
+        await chrome.tabs.ungroup(tab.id);
+      } catch {
+        // Tab may have closed mid-flight
+      }
+    }
+    return;
+  }
+
+  const rules = preloadedRules || (await getValidatedRules());
+  const matchedRule = findMatchingRule(parsedUrl, rules);
+
+  if (!matchedRule) {
+    if (tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) {
+      try {
+        await chrome.tabs.ungroup(tab.id);
+      } catch {
+        // Ignore transient tab errors
+      }
+    }
+    return;
+  }
 
   try {
-    // If URL doesn't match any rule, ungroup it if it inherited a parent group
-    if (!matchedRule) {
-      if (tab.groupId !== undefined && tab.groupId !== -1) {
-        await chrome.tabs.ungroup(tab.id);
-      }
-      return;
-    }
-
     const existingGroups = await chrome.tabGroups.query({
       windowId: tab.windowId,
       title: matchedRule.name
     });
 
-    let groupId;
     if (existingGroups.length > 0) {
-      groupId = existingGroups[0].id;
-      if (tab.groupId === groupId) return;
-
-      await chrome.tabs.group({
-        tabIds: [tab.id],
-        groupId: groupId
-      });
+      const targetGroup = existingGroups[0];
+      if (tab.groupId !== targetGroup.id) {
+        await chrome.tabs.group({
+          tabIds: [tab.id],
+          groupId: targetGroup.id
+        });
+      }
+      if (targetGroup.color !== matchedRule.color) {
+        await chrome.tabGroups.update(targetGroup.id, {
+          color: matchedRule.color
+        });
+      }
     } else {
-      groupId = await chrome.tabs.group({
+      const newGroupId = await chrome.tabs.group({
         tabIds: [tab.id],
         createProperties: { windowId: tab.windowId }
       });
+      await chrome.tabGroups.update(newGroupId, {
+        title: matchedRule.name,
+        color: matchedRule.color
+      });
     }
 
-    // Force update the group title and color explicitly for Edge compatibility
-    await chrome.tabGroups.update(groupId, {
-      title: matchedRule.name,
-      color: toApiTabGroupColor(matchedRule.color)
-    });
-  } catch (err) {
-    console.debug("Edge tab grouping handled with fallback:", err);
+    const updatedTab = await chrome.tabs.get(tab.id);
+    lastProcessedState.set(tab.id, `${targetUrl}|${updatedTab.groupId}`);
+  } catch {
+    // Tab or window may have closed during async operation
   }
 }
 
-// Listen for tab updates
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === "complete" || changeInfo.url) {
-    handleTabGrouping(tabId, changeInfo.url || tab.url || tab.pendingUrl);
+/**
+ * Re-evaluates all open tabs across normal windows.
+ */
+async function evaluateAllTabs() {
+  const rules = await getValidatedRules();
+  const tabs = await chrome.tabs.query({ windowType: "normal" });
+  lastProcessedState.clear();
+  for (const tab of tabs) {
+    await evaluateTab(tab, rules);
+  }
+}
+
+chrome.tabs.onCreated.addListener((tab) => {
+  evaluateTab(tab);
+});
+
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.url || changeInfo.status === "complete") {
+    evaluateTab(tab);
   }
 });
 
-// Listen for brand-new tabs being created
-chrome.tabs.onCreated.addListener((tab) => {
-  handleTabGrouping(tab.id, tab.url || tab.pendingUrl);
+chrome.tabs.onRemoved.addListener((tabId) => {
+  lastProcessedState.delete(tabId);
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "local" && changes.rules) {
+    evaluateAllTabs();
+  }
+});
+
+chrome.action.onClicked.addListener(() => {
+  chrome.runtime.openOptionsPage();
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  evaluateAllTabs();
 });
