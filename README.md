@@ -1,53 +1,36 @@
-# 🧩 EdgeTabsPlus
+# EdgeTabsPlus
 
-A lightweight, high-performance browser extension for **Microsoft Edge** (and Chromium browsers) that automatically organizes your tabs into custom color-coded groups based on user-defined domain and URL patterns.
+An open-source, privacy-first Manifest V3 browser extension for Microsoft Edge that automatically organizes and color-codes tabs into groups using local domain and wildcard rules.
 
-## 🔗 Install
+![EdgeTabsPlus](assets/Banner.png)
 
-- **Manual / Developer Mode (Edge, Brave, Chrome):** Download `EdgeTabsPlus-v1.1.0.zip` from the [Releases page](../../releases), extract it, and open `edge://extensions` (or `chrome://extensions`) with **Developer mode** enabled.
+## Key Features
+- **Rule-Based Auto-Grouping & Ungrouping:** Automatically groups tabs matching configured domains or wildcard patterns (e.g., `*.github.com`, `jira.company.com`) and ungroups tabs when navigating away to non-matching URLs or internal browser pages.
+- **Color-Coded Tab Groups:** Assigns custom group titles and native Edge tab group colors (`grey`, `blue`, `red`, `yellow`, `green`, `pink`, `purple`, `cyan`, `orange`).
+- **One-Click Settings Access:** Click the **EdgeTabsPlus** icon in the toolbar or Extensions menu to open the rules dashboard immediately.
+- **100% Local Persistence:** Stores rules on-device in `chrome.storage.local` with zero external servers, accounts, or analytics telemetry.
+- **JSON Import / Export:** Back up and restore rule sets (`edgetabsplus-rules.json`) from the Options page with strict schema validation.
 
-## ✨ Features
+## Security & Permissions
+EdgeTabsPlus is designed with least-privilege Manifest V3 architecture suitable for enterprise environments:
+- `tabs` — Reads tab URLs, group IDs, and window context to apply matching rules.
+- `tabGroups` — Creates, updates, and ungroups tab groups in the active window.
+- `storage` — Saves and loads user-defined rules locally via `chrome.storage.local`.
 
-- **Automatic Pattern Matching:** Supports wildcards (`*.github.com`) and bare domains.
-- **Edge Color Palette Support:** Includes Edge's color options (**Blue**, **Pink**, **Violet**, **Purple**, **Royal Blue**, **Teal**, **Orange Yellow**, **Gray**) with safe API mapping.
-- **JSON Backup & Restore:** Easily export your custom rules and import them across browsers.
-- **Privacy First:** 100% local execution using `chrome.storage.sync`. No external tracking or data collection.
-- **Manifest V3:** Built on modern, secure Chromium extension standards.
+No host permissions (`<all_urls>`), content scripts, external network requests, remote code execution, or telemetry are used.
 
-## 🚀 Installation (Developer Mode)
+## Installation
 
-If you want to install it locally:
+### From Microsoft Edge Add-ons
+Install directly from the [EdgeTabsPlus store listing](https://microsoftedge.microsoft.com/addons/detail/edgetabsplus/hlhlpagnjigkodiegmfinnbekiecfjdf).
 
-1. Clone or download this repository as a `.zip` file and extract it.
-2. Open your browser and navigate to:
+### From Release Archive (Manual / Unpacked)
+1. Download `EdgeTabsPlus-v1.2.0.zip` (and optionally verify against `SHA256SUMS.txt`).
+2. Extract the archive to a local folder.
+3. Open `edge://extensions` in Microsoft Edge.
+4. Enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
 
-- **Edge:** `edge://extensions`
-- **Chrome:** `chrome://extensions`
-
-3. Enable **Developer mode** (toggle in the top right).
-4. Click **Load unpacked** and select your project folder.
-
-## ⚙️ Usage
-
-1. Click the extension icon to open the **Settings Dashboard**.
-2. Add a new Group Rule with your target Group Name, Color, and Domain Patterns (e.g., `*.amazon.com`).
-3. Open matching URLs—they will instantly sort into their designated groups!
-
-## 🔒 Privacy
-
-**EdgeTabsPlus** runs 100% locally in your browser. Your group rules are stored via `chrome.storage.sync` (and optionally exported/imported as local JSON files). No browsing history, telemetry, or external tracking data is collected or sent to third-party servers.
-
-## 🤝 Contributing
-
-Contributions, issues, and feature requests are welcome! Feel free to check out the [issues page](../../issues).
-
-## 📄 License
-
-Distributed under the MIT License. See `LICENSE` for more information.
-
-## 👤 Author
-
-**Nikhil Tamhankar**[cite: 2]
-
-- GitHub: [@theepicnik](https://github.com/theepicnik)[cite: 2]
-- LinkedIn: [Nikhil Tamhankar](https://www.linkedin.com/in/nikhiltamhankar/)[cite: 2]
+## Building a Clean Release Package
+```bash
+zip -r EdgeTabsPlus-v1.2.0.zip manifest.json background.js options.html options.js icons/ LICENSE -x "*.DS_Store" "*__MACOSX*"
+shasum -a 256 EdgeTabsPlus-v1.2.0.zip > SHA256SUMS.txt

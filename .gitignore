@@ -1,0 +1,29 @@
+# macOS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+__MACOSX/
+
+# Windows & Linux metadata
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+*~
+
+# Release build artifacts & checksums
+*.zip
+*.crx
+*.pem
+SHA256SUMS.txt
+
+# Editor & IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs & temporary files
+*.log
+tmp/
+temp/
